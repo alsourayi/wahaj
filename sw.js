@@ -1,28 +1,11 @@
-/* Wahaj Spaces PWA service worker: offline app shell; sync/API always goes to network. */
-var CACHE = 'wahaj-v1';
-var ASSETS = ['./', 'index.html', 'logo.png', 'icon-192.png', 'icon-512.png', 'manifest.webmanifest'];
-
-self.addEventListener('install', function (e) {
-  e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(ASSETS); }).then(function () { return self.skipWaiting(); }));
-});
-
-self.addEventListener('activate', function (e) {
+/* retire: unregister this service worker and clear all caches */
+self.addEventListener('install',function(e){self.skipWaiting()});
+self.addEventListener('activate',function(e){
   e.waitUntil(
-    caches.keys().then(function (ks) {
-      return Promise.all(ks.filter(function (k) { return k !== CACHE; }).map(function (k) { return caches.delete(k); }));
-    }).then(function () { return self.clients.claim(); })
+    caches.keys().then(function(ks){return Promise.all(ks.map(function(k){return caches.delete(k)}))})
+    .then(function(){return self.registration.unregister()})
+    .then(function(){return self.clients.matchAll({type:'window'})})
+    .then(function(cs){cs.forEach(function(c){c.navigate(c.url)})})
   );
 });
-
-self.addEventListener('fetch', function (e) {
-  var u = new URL(e.request.url);
-  if (e.request.method !== 'GET' || u.origin !== location.origin) return; // sync POSTs and cross-origin stay on network
-  e.respondWith(
-    caches.match(e.request, { ignoreSearch: true }).then(function (hit) {
-      return hit || fetch(e.request).then(function (r) {
-        if (r.ok) { var cp = r.clone(); caches.open(CACHE).then(function (c) { c.put(e.request, cp); }); }
-        return r;
-      });
-    })
-  );
-});
+self.addEventListener('fetch',function(e){e.respondWith(fetch(e.request).catch(function(){return new Response(' ',{headers:{'Content-Type':'text/html;charset=utf-8'}})}))});
