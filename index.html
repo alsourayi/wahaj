@@ -6,6 +6,7 @@
 <meta name="theme-color" content="#0f1218">
 <meta name="robots" content="noindex,nofollow">
 <title>وهج المساحات</title>
+<link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="logo.png">
 <link rel="apple-touch-icon" href="logo.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -475,5 +476,6 @@ if(location.hash==='#shot-form')openForm(null);
 if(location.hash==='#shot-settings'){renderCatManage();document.getElementById('settingsModal').classList.add('open');}
 })();
 </script>
+<script>if("serviceWorker" in navigator){navigator.serviceWorker.register("sw.js").catch(function(){});}</script>
 </body>
 </html>
