@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f1218">
+<meta name="robots" content="noindex,nofollow">
 <title>وهج المساحات</title>
 <link rel="icon" href="logo.png">
 <link rel="apple-touch-icon" href="logo.png">
@@ -137,6 +138,11 @@ nav.tabs button.active .cnt{background:#e8c558;color:#0f1218}
     <div class="set-row"><span>نسخة احتياطية من كل البيانات</span><button id="exportBtn">تنزيل ⬇️</button></div>
     <div class="set-row"><span>استعادة من نسخة احتياطية</span><button id="importBtn">استعادة ⬆️</button></div>
     <input type="file" id="importFile" accept="application/json" style="display:none">
+    <div id="syncSection" style="display:none">
+      <div class="set-row"><span style="font-weight:800">المزامنة بين الأجهزة</span><span id="syncStatus" style="font-size:12px;color:var(--muted)"></span></div>
+      <div class="set-row"><span>مزامنة الآن</span><button id="syncNowBtn">🔄 مزامنة</button></div>
+      <div class="set-row"><span>رفع بيانات هذا الجهاز للسحابة</span><button id="syncUploadBtn">رفع ⬆️</button></div>
+    </div>
     <button class="btn ghost" id="closeSettings" style="margin-top:14px">إغلاق</button>
   </div>
 </div>
@@ -165,7 +171,7 @@ function load(){
   }catch(e){}
   return {cats:DEFAULT_CATS.slice(), entries:[]};
 }
-function save(){localStorage.setItem(KEY,JSON.stringify(data));}
+function save(){localStorage.setItem(KEY,JSON.stringify(data));schedulePush();}
 function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,7);}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]});}
 function normPhone(p){
@@ -373,7 +379,96 @@ document.getElementById('importFile').addEventListener('change',function(e){
   e.target.value='';
 });
 
+/* ---------- cloud sync ---------- */
+var SYNC_URL='https://script.google.com/macros/s/AKfycbypnvBf540v-5PNBw_ZP4Ep92aLnOYeuKS-g076JJx1qGLwCGSpgG7SJV-st7k6I1-P/exec';/*SYNC_URL*/
+var syncRev=parseInt(localStorage.getItem('wahaj_sync_rev')||'0',10)||0;
+var pendingPush=false, pushTimer=null, syncing=false;
+
+function syncStatus(m){var el=document.getElementById('syncStatus');if(el)el.textContent=m;}
+function timeNow(){var d=new Date();return ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2);}
+function schedulePush(){pendingPush=true;if(pushTimer)clearTimeout(pushTimer);pushTimer=setTimeout(pushNow,1500);}
+function syncPost(body){
+  return fetch(SYNC_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(body)}).then(function(r){return r.json()});
+}
+function syncRead(){
+  return fetch(SYNC_URL+'?action=read').then(function(r){return r.json()});
+}
+function applyRemote(rev,remote){
+  data={cats:remote.cats||[],entries:remote.entries||[]};
+  syncRev=rev;localStorage.setItem('wahaj_sync_rev',String(rev));
+  localStorage.setItem(KEY,JSON.stringify(data));pendingPush=false;
+  renderAll();renderCatManage();
+}
+function mergeData(remote,local){
+  var byId={};var out=[];
+  (remote.entries||[]).forEach(function(e){byId[e.id]=e;out.push(e)});
+  local.entries.forEach(function(e){
+    if(byId[e.id]){var i=out.findIndex(function(x){return x.id===e.id});out[i]=e;}
+    else out.push(e);
+  });
+  var cats=(remote.cats||[]).slice();
+  local.cats.forEach(function(c){if(cats.indexOf(c)<0)cats.push(c)});
+  return {cats:cats,entries:out};
+}
+function maybeOfferImport(res){
+  if(localStorage.getItem('wahaj_import_asked'))return;
+  var remoteEmpty=!res.data||!(res.data.entries&&res.data.entries.length);
+  if(res.rev===0&&remoteEmpty&&data.entries.length){
+    localStorage.setItem('wahaj_import_asked','1');
+    if(confirm('السحابة فاضية. ترفع بيانات هذا الجهاز ('+data.entries.length+' سجل) عشان تظهر للكل؟'))uploadLocal();
+  }
+}
+function pullNow(){
+  if(!SYNC_URL||syncing||pendingPush)return Promise.resolve();
+  syncing=true;syncStatus('جاري المزامنة...');
+  return syncRead().then(function(res){
+    syncing=false;
+    if(!res.ok){syncStatus('خطأ بالسحابة');return;}
+    if(res.rev>syncRev){applyRemote(res.rev,res.data);syncStatus('حدثت من السحابة '+timeNow());}
+    else{syncStatus('متزامن '+timeNow());maybeOfferImport(res);}
+  }).catch(function(){syncing=false;syncStatus('غير متصل - شغال محلي');});
+}
+function pushNow(){
+  if(!SYNC_URL||!pendingPush)return;
+  syncStatus('جاري الرفع...');
+  syncPost({action:'write',rev:syncRev,data:data}).then(function(res){
+    if(res.ok){syncRev=res.rev;localStorage.setItem('wahaj_sync_rev',String(res.rev));pendingPush=false;syncStatus('اترفع '+timeNow());}
+    else if(res.conflict){
+      var merged=mergeData(res.data,data);
+      syncPost({action:'write',rev:res.rev,data:merged}).then(function(w){
+        if(w.ok){data=merged;syncRev=w.rev;localStorage.setItem('wahaj_sync_rev',String(w.rev));localStorage.setItem(KEY,JSON.stringify(data));pendingPush=false;renderAll();renderCatManage();syncStatus('اتدمج واترفع '+timeNow());}
+        else{applyRemote(w.rev||res.rev,w.data||res.data);syncStatus('اتحدثت من السحابة');}
+      }).catch(function(){applyRemote(res.rev,res.data);});
+    }
+    else syncStatus('خطأ بالسحابة');
+  }).catch(function(){syncStatus('غير متصل - هيترفع لما النت يرجع');});
+}
+function uploadLocal(){
+  if(!SYNC_URL)return;
+  syncStatus('جاري الرفع...');
+  syncRead().then(function(res){
+    if(!res.ok){syncStatus('خطأ بالسحابة');return;}
+    var out=mergeData(res.data||{cats:[],entries:[]},data);
+    syncPost({action:'write',rev:res.rev,data:out}).then(function(w){
+      if(w.ok){data=out;syncRev=w.rev;localStorage.setItem('wahaj_sync_rev',String(w.rev));localStorage.setItem(KEY,JSON.stringify(data));pendingPush=false;renderAll();renderCatManage();syncStatus('اترفعت بيانات الجهاز '+timeNow());toast('اترفعت بياناتك للسحابة');}
+      else syncStatus('حصل تعارض - جرب مزامنة الآن');
+    }).catch(function(){syncStatus('غير متصل');});
+  }).catch(function(){syncStatus('غير متصل');});
+}
+document.getElementById('syncNowBtn').addEventListener('click',function(){if(pendingPush){pushNow()}else pullNow()});
+document.getElementById('syncUploadBtn').addEventListener('click',function(){
+  if(confirm('رفع سجلات هذا الجهاز ودمجها مع السحابة؟'))uploadLocal();
+});
+window.addEventListener('online',function(){if(pendingPush)pushNow();else pullNow();});
+document.addEventListener('visibilitychange',function(){if(!document.hidden)pullNow();});
+
 renderAll();
+
+if(SYNC_URL){
+  document.getElementById('syncSection').style.display='block';
+  pullNow();
+  setInterval(function(){if(!document.hidden)pullNow()},60000);
+}
 
 /* screenshot helpers (dev only) */
 if(location.hash==='#shot-form')openForm(null);
